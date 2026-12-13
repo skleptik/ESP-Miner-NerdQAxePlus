@@ -467,6 +467,7 @@ export type HomeTileDerivedFlags = {
   vrTempBarCritWanted: boolean;
   isDualPool: boolean;
   isQuadPool: boolean;
+  isOctoPool: boolean;
   hasChipTemps: boolean;
 };
 
@@ -603,6 +604,7 @@ export function normalizeHomeTileInfo(
       vrTempBarCritWanted: false,
       isDualPool: false,
       isQuadPool: false,
+      isOctoPool: false,
       hasChipTemps: false,
     };
   }
@@ -638,7 +640,9 @@ export function normalizeHomeTileInfo(
 
   const activePoolMode = Number(info?.stratum?.activePoolMode ?? 0);
   const isDualPool = activePoolMode === 1;
-  const isQuadPool = activePoolMode === 2;
+  // Both QUAD (2) and OCTO (3) use the weighted multi-pool layout.
+  const isQuadPool = activePoolMode === 2 || activePoolMode === 3;
+  const isOctoPool = activePoolMode === 3;
 
   const chipTemps = info?.thermal?.asicTemps ?? [];
   const hasChipTemps =
@@ -646,7 +650,7 @@ export function normalizeHomeTileInfo(
     chipTemps.length > 0 &&
     chipTemps.some((v: any) => v != null && !Number.isNaN(Number(v)) && Number(v) !== 0);
 
-  return { currentInputBarMaxWanted, vrTempBarCritWanted, isDualPool, isQuadPool, hasChipTemps };
+  return { currentInputBarMaxWanted, vrTempBarCritWanted, isDualPool, isQuadPool, isOctoPool, hasChipTemps };
 }
 
 // -----------------------------------------------------------------------------

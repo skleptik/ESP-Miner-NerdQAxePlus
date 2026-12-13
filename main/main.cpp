@@ -191,7 +191,9 @@ StratumManager* newStratumManager() {
     case 1:
         return new StratumManagerDualPool();
     case 2:
-        return new StratumManagerQuadPool();
+        return new StratumManagerQuadPool(StratumManager::PoolMode::QUAD);
+    case 3:
+        return new StratumManagerQuadPool(StratumManager::PoolMode::OCTO);
     default:
         ESP_LOGE(TAG, "invalid pool mode %d", (int) mode);
         return nullptr;
