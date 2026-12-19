@@ -40,6 +40,9 @@ void create_jobs_task(void *pvParameters);
 // Trigger immediate job creation
 void trigger_job_creation();
 
+// Effective extranonce_2 session seed (0 when session seeding is disabled).
+uint32_t getSessionSeedValue();
+
 // V1-specific free functions (called from StratumManager::dispatch)
 void create_job_mining_notify(int pool, mining_notify *notify, bool abandonWork);
 void create_job_set_enonce(int pool, char *enonce, int enonce2_len);

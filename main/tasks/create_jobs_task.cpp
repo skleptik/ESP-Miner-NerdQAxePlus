@@ -5,6 +5,7 @@
 #include <sys/time.h>
 
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "mining.h"
@@ -22,6 +23,9 @@
 #define SECONDARY 1
 
 static const char *TAG = "create_jobs_task";
+static uint32_t s_session_seed = 0; ///< effective seed of the running session (0 = disabled)
+
+uint32_t getSessionSeedValue() { return s_session_seed; }
 
 pthread_mutex_t job_mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t job_cond = PTHREAD_COND_INITIALIZER;
@@ -314,6 +318,19 @@ void create_jobs_task(void *pvParameters)
     uint32_t last_ntime[StratumManager::MAX_POOLS]{0};
     uint64_t last_submit_time = 0;
     uint32_t extranonce_2 = 0;
+
+    // Optional session seed: start the extranonce_2 counter at a random point
+    // so two boots (or two devices sharing one worker) don't repeat the same
+    // coinbase/merkle space. The counter stays monotonic afterwards, so no
+    // hashes are ever counted twice.
+    s_session_seed = 0;
+    if (Config::isSessionSeedEnabled()) {
+        uint32_t configured = Config::getSessionSeed();
+        s_session_seed = configured ? configured : esp_random();
+        extranonce_2 = s_session_seed;
+        ESP_LOGI(TAG, "Session seed enabled: extranonce_2 starts at 0x%08lx%s",
+                 (unsigned long) s_session_seed, configured ? " (configured)" : " (auto)");
+    }
 
     // CAN: per-slave rolling counters (upper 7 bits = slave_id, lower 25 = counter)
     uint32_t slave_counters[CAN_SLAVE_MAX] = {0};

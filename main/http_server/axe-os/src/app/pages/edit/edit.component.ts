@@ -105,6 +105,8 @@ export class EditComponent implements OnInit {
     'invertFanPolarity',
     'stratumDifficulty',
     'stratumKeep',
+    'sessionSeedEnabled',
+    'sessionSeed',
     'canMaster',
     'poolMode',
     'stratumProtocol',
@@ -332,6 +334,12 @@ export class EditComponent implements OnInit {
             Validators.max(90),
             Validators.required
           ]],
+          sessionSeedEnabled: [info.sessionSeedEnabled ?? false],
+          sessionSeed: [info.sessionSeed ?? 0, [
+            Validators.required,
+            Validators.min(0),
+            Validators.max(4294967295),
+          ]],
           vrFrequency: [info.vrFrequency, [
             Validators.min(1000),
             Validators.max(100000),
@@ -535,6 +543,8 @@ export class EditComponent implements OnInit {
       poolMode: f.poolMode,
       poolBalance: f.poolBalance,
       stratumKeep: f.stratumKeep ? 1 : 0,
+      sessionSeedEnabled: !!f.sessionSeedEnabled,
+      sessionSeed: f.sessionSeed,
       pools: [pool0, pool1, ...extraPools],
       // Fans
       fans,
