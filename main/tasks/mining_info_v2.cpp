@@ -7,7 +7,6 @@
 #include "esp_log.h"
 #include "mining.h"
 #include "create_jobs_task.h"
-#include "nvs_config.h"
 
 extern "C" {
 #include "mining_utils.h"
@@ -232,8 +231,11 @@ bm_job *MiningInfoV2Extended::buildBmJob(uint32_t extranonce_2, int pool_id, uin
     // ESP32 counter is only 32-bit). Use them for a per-session salt so two
     // boots never share the same coinbase space. The resulting bytes are
     // stored in job->extranonce2 and sent back verbatim in SubmitSharesExtended.
-    if (m_extranonce_size > 4 && Config::isSessionSeedEnabled()) {
-        uint32_t salt = getSessionSeedValue();
+    // getSessionSeedValue() is a cached plain read (0 = disabled): no config
+    // mutex here, since buildBmJob() runs under current_stratum_job_mutex
+    // every job interval.
+    uint32_t salt = getSessionSeedValue();
+    if (m_extranonce_size > 4 && salt) {
         size_t n = (m_extranonce_size - 4 > 4) ? 4 : (m_extranonce_size - 4);
         for (size_t i = 0; i < n; i++) {
             en2_bin[i] = (uint8_t)((salt >> (8 * (3 - i))) & 0xFF);
