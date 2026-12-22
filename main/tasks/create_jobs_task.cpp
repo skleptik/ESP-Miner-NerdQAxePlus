@@ -27,6 +27,55 @@ static uint32_t s_session_seed = 0; ///< effective seed of the running session (
 static bool s_seed_per_job = false; ///< refresh the seed on every new pool job template
 static volatile bool s_seed_refresh_pending = false;
 
+// Per-job mode: deterministic chaotic extranonce_2 stream. fmix64 (MurmurHash3
+// finalizer) is a bijection on 64 bits, and the SplitMix64 gamma increment is
+// too, so a given state always maps to a distinct 64-bit output. We only use
+// the low 32 bits, where birthday collisions become possible again, so the
+// recent window is kept to exclude them.
+#define RECENT_EN2_SIZE 128
+static uint64_t s_mix_state = 0;
+static uint32_t s_recent_en2[RECENT_EN2_SIZE] = {};
+static size_t s_recent_pos = 0;
+static size_t s_recent_count = 0;
+
+static inline uint64_t fmix64(uint64_t k)
+{
+    k ^= k >> 33;
+    k *= 0xff51afd7ed558ccdULL;
+    k ^= k >> 33;
+    k *= 0xc4ceb9fe1a85ec53ULL;
+    k ^= k >> 33;
+    return k;
+}
+
+static void resetEn2Stream(uint64_t state)
+{
+    s_mix_state = state;
+    s_recent_pos = 0;
+    s_recent_count = 0;
+}
+
+// Next value of the stream, guaranteed different from the last RECENT_EN2_SIZE.
+static uint32_t nextMixedExtranonce2()
+{
+    uint32_t v = (uint32_t) fmix64(s_mix_state += 0x9e3779b97f4a7c15ULL);
+
+    // Only 32 of the mixer's 64 bits are used; probe past a rare collision.
+    // The guard exceeds the ring size, so a free value is always found.
+    for (int guard = 0; guard < RECENT_EN2_SIZE + 32; guard++, v++) {
+        bool seen = false;
+        for (size_t i = 0; i < s_recent_count; i++) {
+            if (s_recent_en2[i] == v) { seen = true; break; }
+        }
+        if (!seen) break;
+    }
+
+    s_recent_en2[s_recent_pos] = v;
+    s_recent_pos = (s_recent_pos + 1) % RECENT_EN2_SIZE;
+    if (s_recent_count < RECENT_EN2_SIZE) s_recent_count++;
+    return v;
+}
+
 uint32_t getSessionSeedValue() { return s_session_seed; }
 
 void requestSessionSeedRefresh()
@@ -353,12 +402,17 @@ void create_jobs_task(void *pvParameters)
         // Independent start for the counter: with an 8-byte SV2 extranonce the
         // upper half carries s_session_seed as salt, so reusing it here made
         // both halves track each other ([seed][seed + tick]). Keep them
-        // unrelated; the counter still stays monotonic within a template.
-        extranonce_2 = esp_random();
+        // unrelated.
+        if (s_seed_per_job) {
+            resetEn2Stream(((uint64_t) esp_random() << 32) | esp_random());
+            extranonce_2 = nextMixedExtranonce2();
+        } else {
+            extranonce_2 = esp_random();
+        }
         ESP_LOGI(TAG, "Session seed enabled: salt=0x%08lx%s, extranonce_2 starts at 0x%08lx%s",
                  (unsigned long) s_session_seed, configured ? " (configured)" : " (auto)",
                  (unsigned long) extranonce_2,
-                 s_seed_per_job ? ", refresh on every new job" : "");
+                 s_seed_per_job ? ", chaotic stream, refresh on every new job" : "");
     }
 
     // CAN: per-slave rolling counters (upper 7 bits = slave_id, lower 25 = counter)
@@ -375,18 +429,21 @@ void create_jobs_task(void *pvParameters)
         pthread_cond_wait(&job_cond, &job_mutex); // Wait for the timer or external trigger
         pthread_mutex_unlock(&job_mutex);
 
-        // A new pool job template arrived: refresh the salt and the monotonic
-        // counter start from two independent random words. The new
-        // prevhash/merkle/ntime makes this a genuinely new hash space, so no
-        // duplicate work is produced.
-        // Randomizing on every tick would instead reuse extranonce2 values and
-        // cause duplicate/rejected shares - never do that.
+        // A new pool job template arrived: refresh the salt and restart the
+        // deterministic chaotic stream. The new prevhash/merkle/ntime makes
+        // this a genuinely new hash space, so no duplicate work is produced.
         if (s_seed_refresh_pending) {
             s_seed_refresh_pending = false;
             s_session_seed = esp_random(); // salt for the upper 4 bytes (SV2 extended)
-            extranonce_2 = esp_random();   // independent counter start for the lower 4
-            ESP_LOGI(TAG, "Session seed refreshed on new job: salt=0x%08lx, extranonce_2=0x%08lx",
-                     (unsigned long) s_session_seed, (unsigned long) extranonce_2);
+            // New template => new coinbase space, so the stream can restart.
+            // Log the mixer state: the whole remaining sequence is replayable
+            // from it when investigating a rejected share.
+            uint64_t mix = ((uint64_t) esp_random() << 32) | esp_random();
+            resetEn2Stream(mix);
+            extranonce_2 = nextMixedExtranonce2();
+            ESP_LOGI(TAG, "Session seed refreshed on new job: salt=0x%08lx, extranonce_2=0x%08lx, mix=0x%llx",
+                     (unsigned long) s_session_seed, (unsigned long) extranonce_2,
+                     (unsigned long long) mix);
         }
 
         // job interval changed via UI
@@ -442,13 +499,13 @@ void create_jobs_task(void *pvParameters)
         // save job
         asicJobs.storeJob(next_job, asic_job_id);
 
-        // In per-job mode advance the counter by a random odd stride (1..65535)
-        // instead of +1: the values jump chaotically on every job interval, but
-        // the sequence stays strictly increasing, so two ticks within one
-        // template can never share an extranonce_2 (max drift ~62*65535 << 2^32).
+        // In per-job mode take the next value of the deterministic fmix64
+        // stream (chaotic, checked against the recent window). The pool only
+        // requires unique prefix+extranonce2, and the stream is seeded anew on
+        // every new template, so no TRNG call is needed in the hot loop.
         // Plain seeding keeps the original +1 cadence.
         if (s_seed_per_job) {
-            extranonce_2 += (esp_random() & 0xffff) | 1;
+            extranonce_2 = nextMixedExtranonce2();
         } else {
             extranonce_2++;
         }
