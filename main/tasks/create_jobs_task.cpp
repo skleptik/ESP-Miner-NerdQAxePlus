@@ -442,7 +442,16 @@ void create_jobs_task(void *pvParameters)
         // save job
         asicJobs.storeJob(next_job, asic_job_id);
 
-        extranonce_2++;
+        // In per-job mode advance the counter by a random odd stride (1..65535)
+        // instead of +1: the values jump chaotically on every job interval, but
+        // the sequence stays strictly increasing, so two ticks within one
+        // template can never share an extranonce_2 (max drift ~62*65535 << 2^32).
+        // Plain seeding keeps the original +1 cadence.
+        if (s_seed_per_job) {
+            extranonce_2 += (esp_random() & 0xffff) | 1;
+        } else {
+            extranonce_2++;
+        }
 
         // --- CAN: send raw job to each slave ---
         for (uint8_t slave = 0; slave < CAN_SLAVE_MAX; slave++) {
