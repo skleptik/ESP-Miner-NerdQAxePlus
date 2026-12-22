@@ -350,9 +350,14 @@ void create_jobs_task(void *pvParameters)
         // only be meaningful for the single boot-time session.
         uint32_t configured = s_seed_per_job ? 0 : Config::getSessionSeed();
         s_session_seed = configured ? configured : esp_random();
-        extranonce_2 = s_session_seed;
-        ESP_LOGI(TAG, "Session seed enabled: extranonce_2 starts at 0x%08lx%s%s",
+        // Independent start for the counter: with an 8-byte SV2 extranonce the
+        // upper half carries s_session_seed as salt, so reusing it here made
+        // both halves track each other ([seed][seed + tick]). Keep them
+        // unrelated; the counter still stays monotonic within a template.
+        extranonce_2 = esp_random();
+        ESP_LOGI(TAG, "Session seed enabled: salt=0x%08lx%s, extranonce_2 starts at 0x%08lx%s",
                  (unsigned long) s_session_seed, configured ? " (configured)" : " (auto)",
+                 (unsigned long) extranonce_2,
                  s_seed_per_job ? ", refresh on every new job" : "");
     }
 
@@ -370,17 +375,18 @@ void create_jobs_task(void *pvParameters)
         pthread_cond_wait(&job_cond, &job_mutex); // Wait for the timer or external trigger
         pthread_mutex_unlock(&job_mutex);
 
-        // A new pool job template arrived: refresh the salt and restart the
-        // monotonic counter from it. The new prevhash/merkle/ntime makes this
-        // a genuinely new hash space, so no duplicate work is produced.
+        // A new pool job template arrived: refresh the salt and the monotonic
+        // counter start from two independent random words. The new
+        // prevhash/merkle/ntime makes this a genuinely new hash space, so no
+        // duplicate work is produced.
         // Randomizing on every tick would instead reuse extranonce2 values and
         // cause duplicate/rejected shares - never do that.
         if (s_seed_refresh_pending) {
             s_seed_refresh_pending = false;
-            s_session_seed = esp_random();
-            extranonce_2 = s_session_seed;
-            ESP_LOGI(TAG, "Session seed refreshed on new job: 0x%08lx",
-                     (unsigned long) s_session_seed);
+            s_session_seed = esp_random(); // salt for the upper 4 bytes (SV2 extended)
+            extranonce_2 = esp_random();   // independent counter start for the lower 4
+            ESP_LOGI(TAG, "Session seed refreshed on new job: salt=0x%08lx, extranonce_2=0x%08lx",
+                     (unsigned long) s_session_seed, (unsigned long) extranonce_2);
         }
 
         // job interval changed via UI
