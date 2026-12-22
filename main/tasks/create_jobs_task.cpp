@@ -24,8 +24,21 @@
 
 static const char *TAG = "create_jobs_task";
 static uint32_t s_session_seed = 0; ///< effective seed of the running session (0 = disabled)
+static bool s_seed_per_job = false; ///< refresh the seed on every new pool job template
+static volatile bool s_seed_refresh_pending = false;
 
 uint32_t getSessionSeedValue() { return s_session_seed; }
+
+void requestSessionSeedRefresh()
+{
+    // Only the create_jobs_task loop owns extranonce_2 / s_session_seed, so the
+    // stratum tasks just raise a flag and wake it up. No config mutex here.
+    if (!s_seed_per_job) {
+        return;
+    }
+    s_seed_refresh_pending = true;
+    trigger_job_creation();
+}
 
 pthread_mutex_t job_mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t job_cond = PTHREAD_COND_INITIALIZER;
@@ -282,6 +295,9 @@ void create_job_mining_notify(int pool, mining_notify *notify, bool abandonWork)
         }
         ensureV1(pool)->create_job_mining_notify(notify);
     }
+    // mining.notify is a new template (coinbase/merkle/ntime): safe point for a
+    // fresh seed when per-job seeding is enabled.
+    requestSessionSeedRefresh();
     trigger_job_creation();
 }
 
@@ -323,13 +339,21 @@ void create_jobs_task(void *pvParameters)
     // so two boots (or two devices sharing one worker) don't repeat the same
     // coinbase/merkle space. The counter stays monotonic afterwards, so no
     // hashes are ever counted twice.
+    // sess_seed_job is a sub-mode: on every new pool job template the seed is
+    // refreshed (the template changes prevhash/merkle/ntime, so the new space
+    // cannot collide with work already sent to the ASICs).
     s_session_seed = 0;
-    if (Config::isSessionSeedEnabled()) {
-        uint32_t configured = Config::getSessionSeed();
+    s_seed_per_job = Config::isSessionSeedPerJobEnabled();
+    s_seed_refresh_pending = false;
+    if (Config::isSessionSeedEnabled() || s_seed_per_job) {
+        // Per-job mode always starts random; a fixed configured seed would
+        // only be meaningful for the single boot-time session.
+        uint32_t configured = s_seed_per_job ? 0 : Config::getSessionSeed();
         s_session_seed = configured ? configured : esp_random();
         extranonce_2 = s_session_seed;
-        ESP_LOGI(TAG, "Session seed enabled: extranonce_2 starts at 0x%08lx%s",
-                 (unsigned long) s_session_seed, configured ? " (configured)" : " (auto)");
+        ESP_LOGI(TAG, "Session seed enabled: extranonce_2 starts at 0x%08lx%s%s",
+                 (unsigned long) s_session_seed, configured ? " (configured)" : " (auto)",
+                 s_seed_per_job ? ", refresh on every new job" : "");
     }
 
     // CAN: per-slave rolling counters (upper 7 bits = slave_id, lower 25 = counter)
@@ -345,6 +369,19 @@ void create_jobs_task(void *pvParameters)
         pthread_mutex_lock(&job_mutex);
         pthread_cond_wait(&job_cond, &job_mutex); // Wait for the timer or external trigger
         pthread_mutex_unlock(&job_mutex);
+
+        // A new pool job template arrived: refresh the salt and restart the
+        // monotonic counter from it. The new prevhash/merkle/ntime makes this
+        // a genuinely new hash space, so no duplicate work is produced.
+        // Randomizing on every tick would instead reuse extranonce2 values and
+        // cause duplicate/rejected shares - never do that.
+        if (s_seed_refresh_pending) {
+            s_seed_refresh_pending = false;
+            s_session_seed = esp_random();
+            extranonce_2 = s_session_seed;
+            ESP_LOGI(TAG, "Session seed refreshed on new job: 0x%08lx",
+                     (unsigned long) s_session_seed);
+        }
 
         // job interval changed via UI
         if (board->getAsicJobIntervalMs() != lastJobInterval) {

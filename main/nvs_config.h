@@ -161,6 +161,8 @@
 // Optional per-session extranonce2 start seed (0 = auto / esp_random()).
 #define NVS_CONFIG_SESSION_SEED_EN "sess_seed_en"
 #define NVS_CONFIG_SESSION_SEED    "sess_seed"
+// Refresh the seed whenever the pool sends a new job template (implies seeding).
+#define NVS_CONFIG_SESSION_SEED_JOB "sess_seed_job"
 // Per-pool weights for multi-pool mode (relative, normalized at runtime)
 #define NVS_CONFIG_POOL_WEIGHT0 "pool_w0"
 #define NVS_CONFIG_POOL_WEIGHT1 "pool_w1"
@@ -482,6 +484,11 @@ namespace Config {
     inline void setSessionSeedEnabled(bool value) { cfgSetBool(NVS_CONFIG_SESSION_SEED_EN, value); }
     inline uint32_t getSessionSeed() { return (uint32_t) cfgGetU64(NVS_CONFIG_SESSION_SEED, 0); }
     inline void setSessionSeed(uint32_t value) { cfgSetU64(NVS_CONFIG_SESSION_SEED, value); }
+
+    // Per-job seeding: pick a new seed on every new pool job template instead
+    // of only once per boot. Implies isSessionSeedEnabled().
+    inline bool isSessionSeedPerJobEnabled() { return cfgGetBool(NVS_CONFIG_SESSION_SEED_JOB, false); }
+    inline void setSessionSeedPerJobEnabled(bool value) { cfgSetBool(NVS_CONFIG_SESSION_SEED_JOB, value); }
 
     // ---- Per-pool NVS keys (0 = primary, 1 = fallback, 2..7 = extra pools) ----
     // MAX_POOLS is 8 on the firmware side. Invalid indexes fall back to the

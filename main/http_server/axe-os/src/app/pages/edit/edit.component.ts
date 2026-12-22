@@ -107,6 +107,7 @@ export class EditComponent implements OnInit {
     'stratumKeep',
     'sessionSeedEnabled',
     'sessionSeed',
+    'sessionSeedPerJob',
     'canMaster',
     'poolMode',
     'stratumProtocol',
@@ -335,6 +336,7 @@ export class EditComponent implements OnInit {
             Validators.required
           ]],
           sessionSeedEnabled: [info.sessionSeedEnabled ?? false],
+          sessionSeedPerJob: [info.sessionSeedPerJob ?? false],
           sessionSeed: [info.sessionSeed ?? 0, [
             Validators.required,
             Validators.min(0),
@@ -545,6 +547,7 @@ export class EditComponent implements OnInit {
       stratumKeep: f.stratumKeep ? 1 : 0,
       sessionSeedEnabled: !!f.sessionSeedEnabled,
       sessionSeed: f.sessionSeed,
+      sessionSeedPerJob: !!f.sessionSeedPerJob,
       pools: [pool0, pool1, ...extraPools],
       // Fans
       fans,

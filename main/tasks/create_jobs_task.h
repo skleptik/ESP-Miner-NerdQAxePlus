@@ -43,6 +43,11 @@ void trigger_job_creation();
 // Effective extranonce_2 session seed (0 when session seeding is disabled).
 uint32_t getSessionSeedValue();
 
+// Called when a new pool job template arrives. Schedules a fresh seed for the
+// next job tick; only active when per-job seeding is enabled. The seed is NOT
+// randomized between jobs: the counter stays monotonic within a template.
+void requestSessionSeedRefresh();
+
 // V1-specific free functions (called from StratumManager::dispatch)
 void create_job_mining_notify(int pool, mining_notify *notify, bool abandonWork);
 void create_job_set_enonce(int pool, char *enonce, int enonce2_len);

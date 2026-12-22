@@ -315,6 +315,7 @@ esp_err_t GET_system_info(httpd_req_t *req)
     doc["duplicateHWNonces"]  = getDuplicateHWNonces();
     doc["sessionSeedEnabled"] = Config::isSessionSeedEnabled();
     doc["sessionSeed"]        = getSessionSeedValue();
+    doc["sessionSeedPerJob"]  = Config::isSessionSeedPerJobEnabled();
 
     JsonObject stratum_obj = doc["stratum"].to<JsonObject>();
 
